@@ -230,13 +230,13 @@ export function DemoApp() {
                     className="rounded-xl border border-white/10 bg-black/20 p-4"
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <p className="font-medium">
                           {tool.title}{" "}
                           <span className="font-mono text-xs text-slate-400">{tool.name}</span>
                         </p>
                         <p className="mt-1 text-sm text-slate-400">{tool.description}</p>
-                        <pre className="mt-2 overflow-x-auto rounded-lg bg-black/40 p-2 text-xs text-slate-300">
+                        <pre className="mt-2 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-2 text-xs text-slate-300">
                           {JSON.stringify(tool.sampleArgs)}
                         </pre>
                         {tool.name === "make_payment" && policy?.maxAmount !== undefined ? (
@@ -245,7 +245,7 @@ export function DemoApp() {
                           </p>
                         ) : null}
                       </div>
-                      <div className="flex flex-col gap-2 sm:items-end">
+                      <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:items-end">
                         <label className="text-xs text-slate-400">
                           Policy
                           <select
