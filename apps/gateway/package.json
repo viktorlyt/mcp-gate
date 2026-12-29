@@ -12,7 +12,7 @@
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
     "test": "npm run build -w @mcp-gate/core && tsx --test src/gate.service.test.ts",
-    "test:integration": "npm run build -w @mcp-gate/core && tsx --test src/gateway.integration.test.ts"
+    "test:integration": "npm run build -w @mcp-gate/core && tsx --test --test-force-exit src/gateway.integration.test.ts"
   },
   "dependencies": {
     "@mcp-gate/core": "*",

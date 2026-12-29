@@ -3,7 +3,15 @@ import type { Pool } from "pg";
 import type { AuditEventRecord, GatewayStore } from "./types.js";
 
 export class PgStore implements GatewayStore {
-  constructor(private readonly pool: Pool) {}
+  private closed = false;
+
+  constructor(readonly pool: Pool) {}
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.pool.end();
+  }
 
   async ping(): Promise<void> {
     await this.pool.query("SELECT 1");
