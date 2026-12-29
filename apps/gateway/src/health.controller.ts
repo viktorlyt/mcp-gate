@@ -1,4 +1,4 @@
-import { Controller, Get, Inject } from "@nestjs/common";
+import { Controller, Get, HttpException, Inject } from "@nestjs/common";
 import type { GatewayStore } from "./store/types.js";
 import { STORE } from "./tokens.js";
 
@@ -12,7 +12,7 @@ export class HealthController {
       await this.store.ping();
       return { ok: true };
     } catch {
-      return { ok: false };
+      throw new HttpException({ ok: false }, 503);
     }
   }
 }

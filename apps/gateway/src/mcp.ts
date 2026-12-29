@@ -1,5 +1,6 @@
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { SAMPLE_TOOLS } from "@mcp-gate/core";
 import * as z from "zod/v4";
 import type { GateService } from "./gate.service.js";
 
@@ -23,7 +24,13 @@ export function createGatewayMcp(gate: GateService) {
       if (!agentId) {
         return server;
       }
-      const tools = await gate.listVisibleTools(agentId);
+
+      const upstreamTools = await gate.listUpstreamTools();
+      const tools =
+        upstreamTools.length > 0
+          ? upstreamTools
+          : SAMPLE_TOOLS.map((name) => ({ name, description: name }));
+
       for (const tool of tools) {
         const schema = TOOL_SCHEMAS[tool.name] ?? z.record(z.string(), z.unknown());
         server.registerTool(
@@ -38,6 +45,33 @@ export function createGatewayMcp(gate: GateService) {
           },
         );
       }
+
+      server.server.setRequestHandler("tools/list", async () => {
+        const visible = await gate.listVisibleTools(agentId);
+        const visibleNames = new Set(visible.map((tool) => tool.name));
+        return {
+          tools: tools
+            .filter((tool) => visibleNames.has(tool.name))
+            .map((tool) => ({
+              name: tool.name,
+              description: tool.description ?? tool.name,
+              inputSchema: {
+                type: "object" as const,
+                ...(z.toJSONSchema(TOOL_SCHEMAS[tool.name] ?? z.record(z.string(), z.unknown())) as Record<
+                  string,
+                  unknown
+                >),
+              },
+            })),
+        };
+      });
+
+      server.server.setRequestHandler("tools/call", async (request) => {
+        const name = request.params.name;
+        const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+        return gate.callTool(agentId, name, args);
+      });
+
       return server;
     },
     { responseMode: "json" },

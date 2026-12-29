@@ -1,6 +1,6 @@
 "use client";
 
-import { DEFAULT_LIMITS, type AuditResult, type PolicyAction } from "@mcp-gate/core";
+import { DEFAULT_LIMITS, type AuditResult } from "@mcp-gate/core";
 import { useEffect, useMemo, useState } from "react";
 import {
   DEMO_TOOLS,
@@ -13,6 +13,7 @@ import {
   createInitialState,
   decideApproval,
   filterAudit,
+  isDemoState,
   restoreAgent,
   revokeAgent,
   setPolicy,
@@ -41,8 +42,8 @@ function loadState(): DemoState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as DemoState;
-    if (!parsed?.agents || !parsed?.policies) return createInitialState();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isDemoState(parsed)) return createInitialState();
     return parsed;
   } catch {
     return createInitialState();
@@ -117,7 +118,12 @@ export function DemoApp() {
         <button
           type="button"
           className="whitespace-nowrap rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm hover:bg-white/10"
-          onClick={() => update(createInitialState())}
+          onClick={() => {
+            update(createInitialState());
+            setQuery("");
+            setAgentFilter("all");
+            setResultFilter("all");
+          }}
         >
           Reset demo
         </button>
@@ -146,8 +152,8 @@ export function DemoApp() {
         </ol>
       </section>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <section className="space-y-6">
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+        <section className="min-w-0 space-y-6">
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="text-lg font-medium">Agents</h2>
@@ -174,7 +180,11 @@ export function DemoApp() {
                 <div>
                   <p className="font-medium">{selected.name}</p>
                   <p className="mt-1 text-sm text-slate-400">{selected.summary}</p>
-                  <p className="mt-2 text-xs uppercase tracking-wide text-slate-500">
+                  <p
+                    className={`mt-2 text-xs uppercase tracking-wide ${
+                      selected.revoked ? "text-rose-300" : "text-emerald-300"
+                    }`}
+                  >
                     {selected.revoked ? "Revoked" : "Active"}
                   </p>
                 </div>
@@ -182,7 +192,7 @@ export function DemoApp() {
                   {selected.revoked ? (
                     <button
                       type="button"
-                      className="rounded-xl bg-emerald-400 px-3 py-2 text-sm font-medium text-slate-950"
+                      className="shrink-0 whitespace-nowrap rounded-xl bg-emerald-400 px-3 py-2 text-sm font-medium text-slate-950"
                       onClick={() => update(restoreAgent(state, selected.id))}
                     >
                       Restore access
@@ -190,7 +200,7 @@ export function DemoApp() {
                   ) : (
                     <button
                       type="button"
-                      className="rounded-xl bg-rose-400 px-3 py-2 text-sm font-medium text-slate-950"
+                      className="shrink-0 whitespace-nowrap rounded-xl bg-rose-400 px-3 py-2 text-sm font-medium text-slate-950"
                       onClick={() => update(revokeAgent(state, selected.id))}
                     >
                       Revoke access
@@ -201,13 +211,13 @@ export function DemoApp() {
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div className="rounded-lg bg-white/5 p-3">
                   <dt className="text-slate-400">Calls this minute</dt>
-                  <dd className="mt-1 text-lg">
+                  <dd className="mt-1 whitespace-nowrap text-lg">
                     {usage.callsLastMinute} / {DEFAULT_LIMITS.rateLimitPerMinute}
                   </dd>
                 </div>
                 <div className="rounded-lg bg-white/5 p-3">
                   <dt className="text-slate-400">Spent today</dt>
-                  <dd className="mt-1 text-lg">
+                  <dd className="mt-1 whitespace-nowrap text-lg">
                     ${usage.spentToday.toFixed(2)} / ${DEFAULT_LIMITS.dailySpendLimit.toFixed(2)}
                   </dd>
                 </div>
@@ -223,7 +233,7 @@ export function DemoApp() {
             <div className="mt-4 space-y-3">
               {DEMO_TOOLS.map((tool) => {
                 const policy = state.policies[selected.id].find((item) => item.tool === tool.name);
-                const action = policy?.action ?? "deny";
+                const action = policy?.action ?? "none";
                 return (
                   <article
                     key={tool.name}
@@ -236,7 +246,7 @@ export function DemoApp() {
                           <span className="font-mono text-xs text-slate-400">{tool.name}</span>
                         </p>
                         <p className="mt-1 text-sm text-slate-400">{tool.description}</p>
-                        <pre className="mt-2 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-2 text-xs text-slate-300">
+                        <pre className="mt-2 max-w-full overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg bg-black/40 p-2 text-xs text-slate-300">
                           {JSON.stringify(tool.sampleArgs)}
                         </pre>
                         {tool.name === "make_payment" && policy?.maxAmount !== undefined ? (
@@ -257,21 +267,27 @@ export function DemoApp() {
                                   state,
                                   selected.id,
                                   tool.name,
-                                  event.target.value as PolicyAction,
+                                  event.target.value as "allow" | "ask" | "deny" | "none",
                                 ),
                               )
                             }
                           >
                             {POLICY_OPTIONS.map((option) => (
                               <option key={option} value={option}>
-                                {option === "allow" ? "Allow" : option === "ask" ? "Ask" : "Deny"}
+                                {option === "allow"
+                                  ? "Allow"
+                                  : option === "ask"
+                                    ? "Ask"
+                                    : option === "deny"
+                                      ? "Deny"
+                                      : "No rule"}
                               </option>
                             ))}
                           </select>
                         </label>
                         <button
                           type="button"
-                          className="rounded-xl bg-sky-400 px-3 py-2 text-sm font-medium text-slate-950"
+                          className="w-full rounded-xl bg-sky-400 px-3 py-2 text-sm font-medium text-slate-950 sm:w-36"
                           onClick={() =>
                             update(simulateCall(state, selected.id as AgentId, tool.name, tool.sampleArgs))
                           }
@@ -287,13 +303,15 @@ export function DemoApp() {
           </div>
         </section>
 
-        <section className="space-y-6">
+        <section className="min-w-0 space-y-6">
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-            <h2 className="text-lg font-medium">Approval queue</h2>
+            <h2 className="text-lg font-medium">
+              Approval queue{pending.length > 0 ? ` (${pending.length})` : ""}
+            </h2>
             {pending.length === 0 ? (
               <p className="mt-3 text-sm text-slate-400">No calls are waiting for approval.</p>
             ) : (
-              <ul className="mt-3 space-y-3">
+              <ul className="mt-3 max-h-80 space-y-3 overflow-y-auto">
                 {pending.map((approval) => {
                   const agent = state.agents.find((item) => item.id === approval.agentId);
                   return (
@@ -301,7 +319,7 @@ export function DemoApp() {
                       <p className="text-sm font-medium">
                         {agent?.name} → {approval.tool}
                       </p>
-                      <pre className="mt-2 overflow-x-auto rounded-lg bg-black/40 p-2 text-xs text-slate-300">
+                      <pre className="mt-2 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg bg-black/40 p-2 text-xs text-slate-300">
                         {JSON.stringify(approval.arguments, null, 2)}
                       </pre>
                       <div className="mt-3 flex gap-2">
@@ -374,10 +392,10 @@ export function DemoApp() {
                         {event.result}
                       </span>
                     </div>
-                    <pre className="mt-2 overflow-x-auto text-xs text-slate-300">
+                    <pre className="mt-2 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] text-xs text-slate-300">
                       {JSON.stringify(event.arguments)}
                     </pre>
-                    <p className="mt-2 text-sm text-slate-200">{event.detail}</p>
+                    <p className="mt-2 max-w-full text-sm text-slate-200 [overflow-wrap:anywhere]">{event.detail}</p>
                   </li>
                 ))
               )}

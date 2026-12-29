@@ -108,9 +108,18 @@ export function setPolicy(
   state: DemoState,
   agentId: AgentId,
   tool: string,
-  action: PolicyAction,
+  action: PolicyAction | "none",
 ): DemoState {
   const current = state.policies[agentId];
+  if (action === "none") {
+    return {
+      ...state,
+      policies: {
+        ...state.policies,
+        [agentId]: current.filter((policy) => policy.tool !== tool),
+      },
+    };
+  }
   const existing = current.find((policy) => policy.tool === tool);
   const nextPolicy: ToolPolicy = {
     tool,
@@ -239,7 +248,7 @@ export function revokeAgent(state: DemoState, agentId: AgentId): DemoState {
     ...state,
     agents: state.agents.map((item) => (item.id === agentId ? { ...item, revoked: true } : item)),
     approvals: state.approvals.map((approval) =>
-      approval.agentId === agentId && approval.status === "pending"
+      approval.agentId === agentId && (approval.status === "pending" || approval.status === "approved")
         ? { ...approval, status: "cancelled" }
         : approval,
     ),
@@ -295,6 +304,91 @@ function advanceGuide(
     guide.retry = true;
   }
   return { ...state, guide };
+}
+
+const AGENT_IDS = new Set(["research", "office"]);
+const POLICY_ACTIONS = new Set(["allow", "ask", "deny"]);
+const APPROVAL_STATUSES = new Set(["pending", "approved", "rejected", "consumed", "cancelled"]);
+const AUDIT_RESULTS = new Set([
+  "allowed",
+  "denied",
+  "pending",
+  "approved",
+  "rejected",
+  "revoked",
+  "rate_limited",
+  "spend_limited",
+  "error",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isDemoState(value: unknown): value is DemoState {
+  if (!isRecord(value)) return false;
+  if (value.selectedAgentId !== "research" && value.selectedAgentId !== "office") return false;
+  if (!Array.isArray(value.agents) || value.agents.length !== 2) return false;
+  if (
+    !value.agents.every(
+      (agent) =>
+        isRecord(agent) &&
+        AGENT_IDS.has(String(agent.id)) &&
+        typeof agent.name === "string" &&
+        typeof agent.summary === "string" &&
+        typeof agent.revoked === "boolean",
+    )
+  ) {
+    return false;
+  }
+  if (!isRecord(value.policies) || !Array.isArray(value.policies.research) || !Array.isArray(value.policies.office)) {
+    return false;
+  }
+  const policiesValid = [...value.policies.research, ...value.policies.office].every(
+    (policy) =>
+      isRecord(policy) &&
+      typeof policy.tool === "string" &&
+      POLICY_ACTIONS.has(String(policy.action)) &&
+      (policy.maxAmount === undefined || typeof policy.maxAmount === "number"),
+  );
+  if (!policiesValid) return false;
+  if (!Array.isArray(value.approvals)) return false;
+  if (
+    !value.approvals.every(
+      (approval) =>
+        isRecord(approval) &&
+        typeof approval.id === "string" &&
+        AGENT_IDS.has(String(approval.agentId)) &&
+        typeof approval.tool === "string" &&
+        isRecord(approval.arguments) &&
+        APPROVAL_STATUSES.has(String(approval.status)) &&
+        typeof approval.createdAt === "string",
+    )
+  ) {
+    return false;
+  }
+  if (!Array.isArray(value.audit)) return false;
+  if (
+    !value.audit.every(
+      (event) =>
+        isRecord(event) &&
+        typeof event.id === "string" &&
+        typeof event.time === "string" &&
+        AGENT_IDS.has(String(event.agentId)) &&
+        typeof event.agentName === "string" &&
+        typeof event.tool === "string" &&
+        isRecord(event.arguments) &&
+        AUDIT_RESULTS.has(String(event.result)) &&
+        typeof event.detail === "string",
+    )
+  ) {
+    return false;
+  }
+  if (!isRecord(value.guide)) return false;
+  const guide = value.guide;
+  return ["read", "delete", "decide", "revoke", "retry"].every(
+    (step) => typeof guide[step] === "boolean",
+  );
 }
 
 export function filterAudit(

@@ -7,6 +7,7 @@ export class MemoryStore implements GatewayStore {
   approvals: ApprovalRecord[] = [];
   audit: AuditEventRecord[] = [];
   fail = false;
+  private locks = new Map<string, Promise<void>>();
 
   async ping(): Promise<void> {
     this.assertUp();
@@ -78,6 +79,26 @@ export class MemoryStore implements GatewayStore {
     if (approval) approval.status = status;
   }
 
+  async decideApproval(id: string, status: "approved" | "rejected"): Promise<boolean> {
+    this.assertUp();
+    const approval = this.approvals.find((item) => item.id === id);
+    if (!approval || approval.status !== "pending") {
+      return false;
+    }
+    approval.status = status;
+    return true;
+  }
+
+  async consumeApproval(id: string): Promise<boolean> {
+    this.assertUp();
+    const approval = this.approvals.find((item) => item.id === id);
+    if (!approval || approval.status !== "approved") {
+      return false;
+    }
+    approval.status = "consumed";
+    return true;
+  }
+
   async cancelPendingApprovals(agentId: string): Promise<void> {
     this.assertUp();
     for (const approval of this.approvals) {
@@ -87,9 +108,27 @@ export class MemoryStore implements GatewayStore {
     }
   }
 
+  async cancelUnusedApprovals(agentId: string): Promise<void> {
+    this.assertUp();
+    for (const approval of this.approvals) {
+      if (approval.agentId === agentId && (approval.status === "pending" || approval.status === "approved")) {
+        approval.status = "cancelled";
+      }
+    }
+  }
+
   async insertAudit(event: AuditEventRecord): Promise<void> {
     this.assertUp();
     this.audit.unshift(event);
+  }
+
+  async updateAudit(id: string, patch: { result?: string; detail?: string; cost?: number }): Promise<void> {
+    this.assertUp();
+    const event = this.audit.find((item) => item.id === id);
+    if (!event) return;
+    if (patch.result !== undefined) event.result = patch.result;
+    if (patch.detail !== undefined) event.detail = patch.detail;
+    if (patch.cost !== undefined) event.cost = patch.cost;
   }
 
   async listAudit(limit = 200): Promise<AuditEventRecord[]> {
@@ -111,6 +150,25 @@ export class MemoryStore implements GatewayStore {
       .filter((event) => event.result === "allowed" || event.result === "approved")
       .reduce((sum, event) => sum + event.cost, 0);
     return { callsLastMinute, spentToday };
+  }
+
+  async withAgentLock<T>(agentId: string, fn: (store: GatewayStore) => Promise<T>): Promise<T> {
+    this.assertUp();
+    const previous = this.locks.get(agentId) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.locks.set(
+      agentId,
+      previous.then(() => current),
+    );
+    await previous;
+    try {
+      return await fn(this);
+    } finally {
+      release();
+    }
   }
 
   private assertUp(): void {

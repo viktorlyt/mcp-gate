@@ -68,4 +68,11 @@ describe("demo engine", () => {
     state = simulateCall(state, "research", "read_file", { path: "notes/briefing.md" });
     assert.equal(state.audit[0]?.result, "denied");
   });
+
+  it("treats a removed policy as default deny", () => {
+    let state = setPolicy(createInitialState(), "research", "read_file", "none");
+    state = simulateCall(state, "research", "read_file", { path: "notes/briefing.md" });
+    assert.equal(state.audit[0]?.result, "denied");
+    assert.match(state.audit[0]?.detail ?? "", /default deny/i);
+  });
 });

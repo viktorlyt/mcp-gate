@@ -24,8 +24,13 @@ export interface GatewayStore {
   getApproval(id: string): Promise<ApprovalRecord | undefined>;
   insertApproval(approval: ApprovalRecord): Promise<void>;
   updateApprovalStatus(id: string, status: ApprovalStatus): Promise<void>;
+  decideApproval(id: string, status: "approved" | "rejected"): Promise<boolean>;
+  consumeApproval(id: string): Promise<boolean>;
   cancelPendingApprovals(agentId: string): Promise<void>;
+  cancelUnusedApprovals(agentId: string): Promise<void>;
   insertAudit(event: AuditEventRecord): Promise<void>;
+  updateAudit(id: string, patch: { result?: string; detail?: string; cost?: number }): Promise<void>;
   listAudit(limit?: number): Promise<AuditEventRecord[]>;
   usageFor(agentId: string): Promise<{ callsLastMinute: number; spentToday: number }>;
+  withAgentLock<T>(agentId: string, fn: (store: GatewayStore) => Promise<T>): Promise<T>;
 }

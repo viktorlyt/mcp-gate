@@ -30,6 +30,9 @@ export async function seed(databaseUrl = process.env.DATABASE_URL): Promise<void
   }
 
   const pool = new pg.Pool({ connectionString: databaseUrl });
+  pool.on("error", () => {
+    console.error("PostgreSQL pool error");
+  });
   try {
     await upsertAgent(pool, "research", "Research agent", researchToken, RESEARCH_POLICIES);
     await upsertAgent(pool, "office", "Office agent", officeToken, OFFICE_POLICIES);
@@ -45,18 +48,25 @@ async function upsertAgent(
   token: string,
   policies: ReadonlyArray<readonly [string, string, number | null]>,
 ): Promise<void> {
-  await pool.query(
-    `INSERT INTO agents (id, name, token_hash)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, token_hash = EXCLUDED.token_hash`,
-    [id, name, hashToken(token)],
-  );
+  const existing = await pool.query("SELECT id FROM agents WHERE id = $1", [id]);
+  if (existing.rowCount) {
+    await pool.query("UPDATE agents SET name = $2, token_hash = $3 WHERE id = $1", [
+      id,
+      name,
+      hashToken(token),
+    ]);
+    return;
+  }
+
+  await pool.query(`INSERT INTO agents (id, name, token_hash) VALUES ($1, $2, $3)`, [
+    id,
+    name,
+    hashToken(token),
+  ]);
   for (const [tool, action, maxAmount] of policies) {
     await pool.query(
       `INSERT INTO policies (agent_id, tool_name, action, max_amount)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (agent_id, tool_name)
-       DO UPDATE SET action = EXCLUDED.action, max_amount = EXCLUDED.max_amount`,
+       VALUES ($1, $2, $3, $4)`,
       [id, tool, action, maxAmount],
     );
   }

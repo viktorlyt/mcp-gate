@@ -7,6 +7,7 @@ import {
   type ApprovalRecord,
 } from "@mcp-gate/core";
 import { newId } from "./crypto.js";
+import { conflict, notFound } from "./errors.js";
 import type { GatewayStore } from "./store/types.js";
 import type { UpstreamMcp, UpstreamTool } from "./upstream.js";
 
@@ -38,6 +39,14 @@ export class GateService {
     }
   }
 
+  async listUpstreamTools(): Promise<UpstreamTool[]> {
+    try {
+      return await this.upstream.listTools();
+    } catch {
+      return [];
+    }
+  }
+
   async listVisibleTools(agentId: string): Promise<UpstreamTool[]> {
     try {
       await this.store.ping();
@@ -59,90 +68,15 @@ export class GateService {
     let agent: AgentRecord | undefined;
     try {
       await this.store.ping();
-      agent = await this.store.getAgent(agentId);
-      if (!agent) {
-        return errorResult("Unknown agent.");
-      }
-
-      const policies = await this.store.listPolicies(agentId);
-      const approvals = await this.store.listApprovals();
-      const usage = await this.store.usageFor(agentId);
-      const matchingApproval = findMatchingApproval(approvals, agentId, tool, args);
-      const evaluation = evaluateToolCall({
-        agent,
-        tool,
-        args,
-        policy: policyFor(policies, tool),
-        usage,
-        limits: this.limits,
-        matchingApproval,
-        databaseAvailable: true,
-      });
-
-      if (evaluation.decision === "pending") {
-        if (matchingApproval?.status !== "pending") {
-          const approval: ApprovalRecord = {
-            id: newId("appr"),
-            agentId,
-            tool,
-            arguments: args,
-            status: "pending",
-            createdAt: new Date().toISOString(),
-          };
-          await this.store.insertApproval(approval);
-          await this.audit(agent, tool, args, "pending", evaluation.reason, 0);
-          return pendingResult(approval.id, evaluation.reason);
-        }
-        await this.audit(agent, tool, args, "pending", evaluation.reason, 0);
-        return pendingResult(matchingApproval.id, evaluation.reason);
-      }
-
-      if (evaluation.decision === "deny") {
-        await this.audit(agent, tool, args, evaluation.result, evaluation.reason, 0);
-        return errorResult(evaluation.reason);
-      }
-
-      const freshAgent = await this.store.getAgent(agentId);
-      const freshPolicies = await this.store.listPolicies(agentId);
-      if (!freshAgent || freshAgent.revoked) {
-        await this.audit(agent, tool, args, "revoked", "Agent access has been revoked.", 0);
-        return errorResult("Agent access has been revoked.");
-      }
-      const freshPolicy = policyFor(freshPolicies, tool);
-      if (!freshPolicy || freshPolicy.action === "deny") {
-        await this.audit(agent, tool, args, "denied", "Permission recheck failed.", 0);
-        return errorResult("Permission recheck failed.");
-      }
-
-      if (evaluation.consumeApprovalId) {
-        const approval = await this.store.getApproval(evaluation.consumeApprovalId);
-        if (!approval || approval.status !== "approved") {
-          await this.audit(agent, tool, args, "denied", "Approval is no longer valid.", 0);
-          return errorResult("Approval is no longer valid.");
-        }
-        await this.store.updateApprovalStatus(approval.id, "consumed");
-      }
-
-      const upstream = await this.upstream.callTool(tool, args);
-      const text = textFromContent(upstream.content);
-      await this.audit(
-        agent,
-        tool,
-        args,
-        evaluation.result,
-        text,
-        evaluation.cost,
+      return await this.store.withAgentLock(agentId, (store) =>
+        this.evaluateAndRun(store, agentId, tool, args, (found) => {
+          agent = found;
+        }),
       );
-      return {
-        content: Array.isArray(upstream.content)
-          ? (upstream.content as Array<{ type: "text"; text: string }>)
-          : [{ type: "text", text }],
-        ...(upstream.isError ? { isError: true } : {}),
-      };
     } catch {
       if (agent) {
         try {
-          await this.audit(agent, tool, args, "error", "Gateway failed closed.", 0);
+          await this.audit(this.store, agent, tool, args, "error", "Gateway failed closed.", 0);
         } catch {
           // Database is unavailable; still deny.
         }
@@ -152,49 +86,183 @@ export class GateService {
   }
 
   async approve(approvalId: string): Promise<ApprovalRecord> {
-    const approval = await this.requirePending(approvalId);
-    await this.store.updateApprovalStatus(approvalId, "approved");
-    return { ...approval, status: "approved" };
+    const approval = await this.store.getApproval(approvalId);
+    if (!approval) {
+      throw notFound("Approval not found");
+    }
+    return this.store.withAgentLock(approval.agentId, async (store) => {
+      const current = await store.getApproval(approvalId);
+      if (!current) {
+        throw notFound("Approval not found");
+      }
+      if (current.status !== "pending") {
+        throw conflict("Approval is not pending");
+      }
+      const updated = await store.decideApproval(approvalId, "approved");
+      if (!updated) {
+        throw conflict("Approval is not pending");
+      }
+      return { ...current, status: "approved" };
+    });
   }
 
   async reject(approvalId: string): Promise<ApprovalRecord> {
-    const approval = await this.requirePending(approvalId);
-    await this.store.updateApprovalStatus(approvalId, "rejected");
-    const agent = await this.store.getAgent(approval.agentId);
-    if (agent) {
-      await this.audit(agent, approval.tool, approval.arguments, "rejected", "Owner rejected the pending call.", 0);
+    const approval = await this.store.getApproval(approvalId);
+    if (!approval) {
+      throw notFound("Approval not found");
     }
-    return { ...approval, status: "rejected" };
+    return this.store.withAgentLock(approval.agentId, async (store) => {
+      const current = await store.getApproval(approvalId);
+      if (!current) {
+        throw notFound("Approval not found");
+      }
+      if (current.status !== "pending") {
+        throw conflict("Approval is not pending");
+      }
+      const updated = await store.decideApproval(approvalId, "rejected");
+      if (!updated) {
+        throw conflict("Approval is not pending");
+      }
+      const agent = await store.getAgent(current.agentId);
+      if (agent) {
+        await this.audit(
+          store,
+          agent,
+          current.tool,
+          current.arguments,
+          "rejected",
+          "Owner rejected the pending call.",
+          0,
+        );
+      }
+      return { ...current, status: "rejected" };
+    });
   }
 
   async revoke(agentId: string): Promise<void> {
-    const agent = await this.store.getAgent(agentId);
-    if (!agent) {
-      throw new Error("Unknown agent");
-    }
-    await this.store.setRevoked(agentId, true);
-    await this.store.cancelPendingApprovals(agentId);
-    await this.audit(agent, "revoke", {}, "revoked", "Access revoked.", 0);
+    await this.store.withAgentLock(agentId, async (store) => {
+      const agent = await store.getAgent(agentId);
+      if (!agent) {
+        throw notFound("Unknown agent");
+      }
+      await store.setRevoked(agentId, true);
+      await store.cancelUnusedApprovals(agentId);
+      await this.audit(store, agent, "revoke", {}, "revoked", "Access revoked.", 0);
+    });
   }
 
   async restore(agentId: string): Promise<void> {
-    const agent = await this.store.getAgent(agentId);
-    if (!agent) {
-      throw new Error("Unknown agent");
-    }
-    await this.store.setRevoked(agentId, false);
-    await this.audit({ ...agent, revoked: false }, "restore", {}, "allowed", "Access restored.", 0);
+    await this.store.withAgentLock(agentId, async (store) => {
+      const agent = await store.getAgent(agentId);
+      if (!agent) {
+        throw notFound("Unknown agent");
+      }
+      await store.setRevoked(agentId, false);
+      await this.audit(store, { ...agent, revoked: false }, "restore", {}, "allowed", "Access restored.", 0);
+    });
   }
 
-  private async requirePending(approvalId: string): Promise<ApprovalRecord> {
-    const approval = await this.store.getApproval(approvalId);
-    if (!approval || approval.status !== "pending") {
-      throw new Error("Approval is not pending");
+  private async evaluateAndRun(
+    store: GatewayStore,
+    agentId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    onAgent: (agent: AgentRecord) => void,
+  ): Promise<ToolCallOutcome> {
+    const agent = await store.getAgent(agentId);
+    if (!agent) {
+      return errorResult("Unknown agent.");
     }
-    return approval;
+    onAgent(agent);
+
+    const policies = await store.listPolicies(agentId);
+    const approvals = await store.listApprovals();
+    const usage = await store.usageFor(agentId);
+    const matchingApproval = findMatchingApproval(approvals, agentId, tool, args);
+    const evaluation = evaluateToolCall({
+      agent,
+      tool,
+      args,
+      policy: policyFor(policies, tool),
+      usage,
+      limits: this.limits,
+      matchingApproval,
+      databaseAvailable: true,
+    });
+
+    if (evaluation.decision === "pending") {
+      if (matchingApproval?.status !== "pending") {
+        const approval: ApprovalRecord = {
+          id: newId("appr"),
+          agentId,
+          tool,
+          arguments: args,
+          status: "pending",
+          createdAt: new Date().toISOString(),
+        };
+        await store.insertApproval(approval);
+        await this.audit(store, agent, tool, args, "pending", evaluation.reason, 0);
+        return pendingResult(approval.id, evaluation.reason);
+      }
+      await this.audit(store, agent, tool, args, "pending", evaluation.reason, 0);
+      return pendingResult(matchingApproval.id, evaluation.reason);
+    }
+
+    if (evaluation.decision === "deny") {
+      await this.audit(store, agent, tool, args, evaluation.result, evaluation.reason, 0);
+      return errorResult(evaluation.reason);
+    }
+
+    const freshAgent = await store.getAgent(agentId);
+    const freshPolicies = await store.listPolicies(agentId);
+    if (!freshAgent || freshAgent.revoked) {
+      await this.audit(store, agent, tool, args, "revoked", "Agent access has been revoked.", 0);
+      return errorResult("Agent access has been revoked.");
+    }
+    const freshPolicy = policyFor(freshPolicies, tool);
+    if (!freshPolicy || freshPolicy.action === "deny") {
+      await this.audit(store, agent, tool, args, "denied", "Permission recheck failed.", 0);
+      return errorResult("Permission recheck failed.");
+    }
+
+    if (evaluation.consumeApprovalId) {
+      const consumed = await store.consumeApproval(evaluation.consumeApprovalId);
+      if (!consumed) {
+        await this.audit(store, agent, tool, args, "denied", "Approval is no longer valid.", 0);
+        return errorResult("Approval is no longer valid.");
+      }
+    }
+
+    const reservationId = newId("evt");
+    await store.insertAudit({
+      id: reservationId,
+      time: new Date().toISOString(),
+      agentId: agent.id,
+      agentName: agent.name,
+      tool,
+      arguments: args,
+      result: evaluation.result,
+      detail: "Reserved before forwarding.",
+      cost: evaluation.cost,
+    });
+
+    const upstream = await this.upstream.callTool(tool, args);
+    const text = textFromContent(upstream.content);
+    await store.updateAudit(reservationId, {
+      result: evaluation.result,
+      detail: text,
+      cost: evaluation.cost,
+    });
+    return {
+      content: Array.isArray(upstream.content)
+        ? (upstream.content as Array<{ type: "text"; text: string }>)
+        : [{ type: "text", text }],
+      ...(upstream.isError ? { isError: true } : {}),
+    };
   }
 
   private async audit(
+    store: GatewayStore,
     agent: AgentRecord,
     tool: string,
     args: Record<string, unknown>,
@@ -202,7 +270,7 @@ export class GateService {
     detail: string,
     cost: number,
   ): Promise<void> {
-    await this.store.insertAudit({
+    await store.insertAudit({
       id: newId("evt"),
       time: new Date().toISOString(),
       agentId: agent.id,

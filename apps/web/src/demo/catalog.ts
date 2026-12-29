@@ -87,7 +87,7 @@ export const DEFAULT_POLICIES: Record<AgentId, ToolPolicy[]> = {
   ],
 };
 
-export const POLICY_OPTIONS: PolicyAction[] = ["allow", "ask", "deny"];
+export const POLICY_OPTIONS: Array<PolicyAction | "none"> = ["allow", "ask", "deny", "none"];
 
 export const GUIDE_STEPS = [
   { id: "read", label: "Read a file", detail: "Switch to Research agent and call read_file." },

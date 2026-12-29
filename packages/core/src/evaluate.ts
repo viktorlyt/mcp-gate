@@ -1,4 +1,4 @@
-import { argsEqual, paymentAmount } from "./args.js";
+import { argsEqual, isPositiveFiniteAmount, paymentAmount } from "./args.js";
 import { estimateCost } from "./cost.js";
 import type {
   AgentRecord,
@@ -63,6 +63,10 @@ export function evaluateToolCall(input: EvaluateInput): EvaluateResult {
 
   if (input.policy.action === "deny") {
     return deny("denied", "Tool is denied by policy.", cost);
+  }
+
+  if (input.tool === "make_payment" && !isPositiveFiniteAmount(input.args)) {
+    return deny("denied", "Payment amount must be a finite number greater than 0.", 0);
   }
 
   if (input.usage.callsLastMinute >= input.limits.rateLimitPerMinute) {

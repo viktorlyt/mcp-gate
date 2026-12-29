@@ -11,6 +11,12 @@ import { PgStore } from "./store/pg-store.js";
 import { CONFIG, GATE, MCP, STORE } from "./tokens.js";
 import { UpstreamMcp } from "./upstream.js";
 
+export function attachPoolErrorHandler(pool: pg.Pool): void {
+  pool.on("error", () => {
+    console.error("PostgreSQL pool error");
+  });
+}
+
 @Module({
   controllers: [HealthController, AdminController, McpController],
   providers: [
@@ -24,6 +30,7 @@ import { UpstreamMcp } from "./upstream.js";
       inject: [CONFIG],
       useFactory: (config: ReturnType<typeof loadConfig>) => {
         const pool = new pg.Pool({ connectionString: config.databaseUrl });
+        attachPoolErrorHandler(pool);
         return new PgStore(pool);
       },
     },

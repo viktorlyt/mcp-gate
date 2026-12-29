@@ -34,3 +34,9 @@ export function paymentAmount(args: Record<string, unknown>): number {
   const amount = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
   return Number.isFinite(amount) ? amount : 0;
 }
+
+export function isPositiveFiniteAmount(args: Record<string, unknown>): boolean {
+  const raw = args.amount;
+  const amount = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  return Number.isFinite(amount) && amount > 0;
+}

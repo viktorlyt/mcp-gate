@@ -174,4 +174,12 @@ describe("limits", () => {
     assert.equal(result.decision, "deny");
     assert.equal(result.result, "error");
   });
+
+  it("rejects payment amounts that are not finite and greater than zero", () => {
+    for (const amount of [0, -5, Number.NaN, Number.POSITIVE_INFINITY, "nope"]) {
+      const result = evaluate("make_payment", { amount, currency: "USD", recipient: "Acme" });
+      assert.equal(result.decision, "deny");
+      assert.match(result.reason, /finite number greater than 0/i);
+    }
+  });
 });

@@ -108,6 +108,54 @@ describe("GateService", () => {
     assert.deepEqual(await gate.listVisibleTools("research"), []);
   });
 
+  it("does not revive approved unused approvals after revoke and restore", async () => {
+    const { gate, store } = setup();
+    const args = { to: "a@example.com", subject: "Hi", body: "Hello" };
+    await gate.callTool("research", "send_email", args);
+    const approvalId = store.approvals[0]!.id;
+    await gate.approve(approvalId);
+    assert.equal(store.approvals.find((approval) => approval.id === approvalId)?.status, "approved");
+    await gate.revoke("research");
+    assert.equal(store.approvals.find((approval) => approval.id === approvalId)?.status, "cancelled");
+    await gate.restore("research");
+    const retry = await gate.callTool("research", "send_email", args);
+    assert.equal(retry.isError, true);
+    assert.equal(store.approvals.find((approval) => approval.id === approvalId)?.status, "cancelled");
+    assert.equal(
+      store.approvals.some((approval) => approval.status === "pending"),
+      true,
+    );
+    assert.equal(
+      store.audit.some((event) => event.result === "approved"),
+      false,
+    );
+  });
+
+  it("rejects invalid payment amounts", async () => {
+    const { gate, store } = setup();
+    store.policies.set("research", [{ tool: "make_payment", action: "allow", maxAmount: 20 }]);
+    const result = await gate.callTool("research", "make_payment", {
+      amount: -1,
+      currency: "USD",
+      recipient: "Acme",
+    });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]?.text ?? "", /finite number greater than 0/i);
+  });
+
+  it("lets only one concurrent retry consume an approval", async () => {
+    const { gate, store } = setup();
+    const args = { to: "a@example.com", subject: "Hi", body: "Hello" };
+    await gate.callTool("research", "send_email", args);
+    await gate.approve(store.approvals[0]!.id);
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => gate.callTool("research", "send_email", args)),
+    );
+    const executed = results.filter((result) => result.isError !== true);
+    assert.equal(executed.length, 1);
+    assert.equal(store.approvals.filter((approval) => approval.status === "consumed").length, 1);
+  });
+
   it("enforces rate and spending limits", async () => {
     const { gate, store } = setup();
     for (let i = 0; i < 8; i += 1) {

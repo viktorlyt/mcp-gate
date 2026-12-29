@@ -44,3 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config
+        env:
+          ADMIN_TOKEN: test-admin-token
+          RESEARCH_AGENT_TOKEN: test-research-token
+          OFFICE_AGENT_TOKEN: test-office-token
