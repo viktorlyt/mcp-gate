@@ -1,0 +1,22 @@
+{
+  "name": "mcp-gate",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Self-hosted gateway between AI agents and MCP tool servers",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w @mcp-gate/web",
+    "dev:gateway": "npm run start:dev -w @mcp-gate/gateway",
+    "build": "npm run build -w @mcp-gate/core && npm run build -w @mcp-gate/gateway && npm run build -w @mcp-gate/web",
+    "typecheck": "npm run build -w @mcp-gate/core && npm run typecheck -w @mcp-gate/core && npm run typecheck -w @mcp-gate/gateway && npm run typecheck -w @mcp-gate/web",
+    "test": "npm run test -w @mcp-gate/core && npm run test -w @mcp-gate/gateway && npm run test -w @mcp-gate/web",
+    "test:integration": "npm run test:integration -w @mcp-gate/gateway"
+  }
+}

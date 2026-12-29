@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mcpgate
+      POSTGRES_PASSWORD: mcpgate
+      POSTGRES_DB: mcpgate
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mcpgate -d mcpgate"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  sample-mcp:
+    build: .
+    command: ["node", "dist/sample-mcp/main.js"]
+    environment:
+      SAMPLE_MCP_PORT: "3001"
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  gateway:
+    build: .
+    command: ["node", "dist/main.js"]
+    environment:
+      DATABASE_URL: postgres://mcpgate:mcpgate@postgres:5432/mcpgate
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-replace-with-a-long-admin-token}
+      RESEARCH_AGENT_TOKEN: ${RESEARCH_AGENT_TOKEN:-replace-with-a-long-research-agent-token}
+      OFFICE_AGENT_TOKEN: ${OFFICE_AGENT_TOKEN:-replace-with-a-long-office-agent-token}
+      SAMPLE_MCP_URL: http://sample-mcp:3001/mcp
+      PORT: "3000"
+      RATE_LIMIT_PER_MINUTE: "8"
+      DAILY_SPEND_LIMIT: "25"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sample-mcp:
+        condition: service_healthy
+
+volumes:
+  pgdata:
